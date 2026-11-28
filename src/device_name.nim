@@ -19,9 +19,36 @@ type
     className: string
     subClasses: Table[USBSubClassType, USBSubClass]
 
+  PCIVendorIDType = uint16
+  PCIDeviceIDType = uint16
+  PCISubVendorDeviceIDType = uint32
+  PCIClassType = uint8
+  PCISubClassType = uint8
+  PCIProgIfType = uint8
+
+  PCIDevice = object
+    deviceName: string
+    subSystem: Table[PCISubVendorDeviceIDType, string]
+
+  PCIVendor = object
+    vendorName: string
+    devices: Table[PCIDeviceIDType, PCIDevice]
+
+  PCISubClass = object
+    subClassName: string
+    progIfs: Table[PCIProgIfType, string]
+
+  PCIClass = object
+    className: string
+    subClasses: Table[PCISubClassType, PCISubClass]
+
 var isInitUSBIDs = false
 var usbIDs = initTable[USBVendorIDType, USBVendor](256*32)
 var usbClasses = initTable[USBClassType, USBClass](32)
+
+var isInitPCIIDs = false
+var pciIDs = initTable[PCIVendorIDType, PCIVendor](256*32)
+var pciClasses = initTable[PCIClassType, PCIClass](32)
 
 proc readNextLine(f: File; line: var string): bool =
   result = false
@@ -113,6 +140,104 @@ proc getUSBDeviceName(vendorID:   USBVendorIDType;
         result.add prtcl[]
     result.add ')'
 
+proc getPCIDeviceName(vendorID:           PCIVendorIDType;
+                      deviceID:           PCIDeviceIDType;
+                      subVendorDeviceID:  PCISubVendorDeviceIDType;
+                      classID:            PCIClassType;
+                      subClassID:         PCISubClassType;
+                      progIfID:           PCIProgIfType): string =
+  result = ""
+  if not isInitPCIIDs:
+    const PCIIDSPath = "/usr/share/hwdata/pci.ids"
+    var f: File = nil
+    if open(f, PCIIDSPath):
+      var l = ""
+      var has = readNextLine(f, l)
+      while has:
+        doAssert l.len > 0
+        if l[0] notin {'0' .. '9', 'a' .. 'f'}:
+          break
+        var vid = 0
+        var v = ""
+        if scanf(l, "$h  $+", vid, v):
+          var vendor = PCIVendor(vendorName: v, devices: initTable[PCIDeviceIDType, PCIDevice]())
+          has = readNextLine(f, l)
+          while has and l[0] == '\t':
+            var did = 0
+            var d = ""
+            if scanf(l, "\t$h  $+", did, d):
+              var device = PCIDevice(deviceName: d, subSystem: initTable[PCISubVendorDeviceIDType, string]())
+              has = readNextLine(f, l)
+              while has and l.len > 1 and l[0] == '\t' and l[1] == '\t':
+                var svid, sdid = 0
+                var sub = ""
+                if scanf(l, "\t\t$h $h  $+", svid, sdid, sub):
+                  doAssert svid <= PCIVendorIDType.high.int
+                  doAssert sdid <= PCIDeviceIDType.high.int
+                  let subid = (svid shl (PCIDeviceIDType.sizeof * 8)) or sdid
+                  device.subSystem[subid.PCISubVendorDeviceIDType] = sub
+                has = readNextLine(f, l)
+              doAssert did <= PCIDeviceIDType.high.int
+              vendor.devices[did.PCIDeviceIDType] = device
+            else:
+              has = readNextLine(f, l)
+          doAssert vid <= PCIVendorIDType.high.int
+          pciIDs[vid.PCIVendorIDType] = ensureMove vendor
+        else:
+          has = readNextLine(f, l)
+      while has:
+        if l[0] != 'C':
+          break
+        var cid = 0
+        var c = ""
+        if scanf(l, "C $h  $+", cid, c):
+          var class = PCIClass(className: c, subClasses: initTable[PCISubClassType, PCISubClass]())
+          has = readNextLine(f, l)
+          while has and l[0] == '\t':
+            var scid = 0
+            var sc = ""
+            if scanf(l, "\t$h  $+", scid, sc):
+              var subClass = PCISubClass(subClassName: sc, progIfs: initTable[PCIProgIfType, string]())
+              has = readNextLine(f, l)
+              while has and l.len > 1 and l[0] == '\t' and l[1] == '\t':
+                var progifid = 0
+                var progif = ""
+                if scanf(l, "\t\t$h  $+", progifid, progif):
+                  doAssert progifid <= PCIProgIfType.high.int
+                  subClass.progIfs[progifid.PCIProgIfType] = progif
+                has = readNextLine(f, l)
+              doAssert scid <= PCISubClassType.high.int
+              class.subClasses[scid.PCISubClassType] = ensureMove subClass
+            else:
+              has = readNextLine(f, l)
+          doAssert cid <= PCIClassType.high.int
+          pciClasses[PCIClassType(cid)] = ensureMove class
+        else:
+          has = readNextLine(f, l)
+      close f
+    else:
+      echo "Warning: ", PCIIDSPath, " is unreable and cannot print PCI device names"
+
+    isInitPCIIDs = true
+
+  pciIDs.withValue(vendorID, v):
+    result = v.vendorName
+    v.devices.withValue(deviceID, d):
+      result.add " " & d.deviceName
+      d.subSystem.withValue(subVendorDeviceID, sub):
+        result.add " " & sub[]
+
+  pciClasses.withValue(classID, c):
+    result.add '('
+    result.add c.className
+    c.subClasses.withValue(subClassID, sc):
+      result.add '/'
+      result.add sc.subClassName
+      sc.progIfs.withValue(progIfID, progif):
+        result.add '/'
+        result.add progif[]
+    result.add ')'
+
 proc readAll(path: string): tuple[content: string, success: bool] = 
   result = ("", false)
   var f: File = nil
@@ -125,7 +250,7 @@ proc readAll(path: string): tuple[content: string, success: bool] =
 proc getDeviceName*(path, modalias: string): string =
   result = ""
 
-  if modalias.startsWith("usb"):
+  if modalias.startsWith("usb:"):
     var r = readAll(path.parentDir / "idVendor")
     if not r.success:
       return
@@ -152,6 +277,36 @@ proc getDeviceName*(path, modalias: string): string =
                      else:
                        0
     result = getUSBDeviceName(vendorID, productID, classID, subClassID, protocolID)
+  elif modalias.startsWith("pci:"):
+    var r = readAll(path / "vendor")
+    if not r.success:
+      return
+    let vendorID = r.content.fromHex[:PCIVendorIDType]()
+    r = readAll(path / "device")
+    if not r.success:
+      return
+    let deviceID = r.content.fromHex[:PCIDeviceIDType]()
+    r = readAll(path / "subsystem_vendor")
+    let subVendorID = if r.success:
+                        r.content.fromHex[:PCIVendorIDType]()
+                      else:
+                        0
+    r = readAll(path / "subsystem_device")
+    let subDeviceID = r.content.fromHex[:PCIDeviceIDType]()
+    let subVendorDeviceID = PCISubVendorDeviceIDType((subVendorID shl (PCIDeviceIDType.sizeof * 8)) or subDeviceID) 
+
+    r = readAll(path / "class")
+    # See:
+    # /usr/src/linux/drivers/pci/pci-sysfs.c
+    # /usr/src/linux/include/linux/pci.h
+    let classTuple = if r.success:
+                       r.content.fromHex[:uint32]()
+                     else:
+                       0
+    let classID = PCIClassType(classTuple shr 16)
+    let subClassID = PCISubClassType((classTuple shr 8) and 0xff)
+    let progIfID = PCIProgIfType(classTuple and 0xff)
+    result = getPCIDeviceName(vendorID, deviceID, subVendorDeviceID, classID, subClassID, progIfID)
 
 when false:
   proc getDeviceName*(modalias: string): string =
