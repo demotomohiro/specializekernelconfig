@@ -307,6 +307,18 @@ proc getDeviceName*(path, modalias: string): string =
     let subClassID = PCISubClassType((classTuple shr 8) and 0xff)
     let progIfID = PCIProgIfType(classTuple and 0xff)
     result = getPCIDeviceName(vendorID, deviceID, subVendorDeviceID, classID, subClassID, progIfID)
+  else:
+    # Getting device names from `sys-apps/hwdata` is probably better than getting them from sysfs
+    # because users might use an old kernel or a kernel without modules for these devices.
+    # But we can get only PCI and USB device names from hwdata.
+    # Following code try to get device names from sysfs as printing device names is better than don't printing it.
+    var r = readAll(path / "description")
+    if r.success:
+      result = r.content
+    elif (r = readAll(path / "name"); r.success):
+      result = r.content
+    elif (r = readAll(path / "model"); r.success):
+      result = r.content
 
 when false:
   proc getDeviceName*(modalias: string): string =
