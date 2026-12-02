@@ -93,4 +93,35 @@ proc main =
           write f, '\n'
     close f
 
+  block:
+    ## A set of modules that provide drivers for specific hardwares
+    ## and their modalias patterns doesn't match any of modaliases in
+    ## /sys/devices.
+    var unmatchedModules = initHashSet[string]()
+    for m in modules:
+      var isHardwareModule = false
+      for p in m.modAliasPatterns:
+        if p.startsWith("devname:"):
+          # it seems all modules which has `.alias=devname:*` are software features.
+          isHardwareModule = false
+          break
+        if {':', '*'} in p:
+          isHardwareModule = true
+      if (isHardwareModule and m.name notin moduleSet) or
+        m.name in excludedModules:
+        incl unmatchedModules, m.name
+
+    let config2mod = loadConfig2Mod()
+    var f = syncio.open("unmatched_config_list.txt", fmWrite)
+    for c, ms in config2mod:
+      var isAllUnmatched = true
+      for m in ms:
+        if m notin unmatchedModules:
+          isAllUnmatched = false
+          break
+      if isAllUnmatched:
+        write f, c
+        write f, '\n'
+    close f
+
 main()
