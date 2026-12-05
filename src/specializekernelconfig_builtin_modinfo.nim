@@ -1,4 +1,4 @@
-import std/[os, sets, strformat, strutils, syncio, tables]
+import std/[intsets, os, sets, strformat, strutils, syncio, tables]
 import builtin_modinfo, mod2config, deviceDir, device_name
 
 proc cfnmatch(pattern, string: cstring; flags: cint): cint {.importc: "fnmatch", header: "<fnmatch.h>".}
@@ -18,7 +18,7 @@ proc main =
   var excludedModules = readExcludedModules("excluded_modules.txt")
   let mod2config = loadMod2Config()
 
-  var moduleSet = initHashSet[string]()
+  var matchedModules = initIntSet()
   const SysFs = "/sys/devices"
   let deviceDirs = getDeviceDirs(SysFs)
   echo "Following paths are relative to ", SysFs
@@ -37,7 +37,7 @@ proc main =
         for p in m.modAliasPatterns:
           if cfnmatch(cstring p, cstring modalias, 0) == 0:
             matched.add i
-            moduleSet.incl m.name
+            incl matchedModules, i
             break
       if matched.len == 0:
         echo "  No matching modules"
@@ -77,28 +77,33 @@ proc main =
 
   block:
     var f = syncio.open("module_list.txt", fmWrite)
-    for n in moduleSet:
+    for i in matchedModules:
+      let n = modules[i].name
       if n notin excludedModules:
         write f, n
         write f, '\n'
     close f
 
   block:
-    var f = syncio.open("config_list.txt", fmWrite)
-    for n in moduleSet:
+    var fmod = syncio.open("config_list.txt", fmWrite)
+    var fbuilt = syncio.open("config_builtin_list.txt", fmWrite)
+    for i in matchedModules:
+      let n = modules[i].name
       if n notin excludedModules:
+        var f = if modules[i].isBuiltInOnly: fbuilt else: fmod
         write f, "# " & n & "\n"
         for c in mod2config.getOrDefault(n):
           write f, c
           write f, '\n'
-    close f
+    close fbuilt
+    close fmod
 
   block:
     ## A set of modules that provide drivers for specific hardwares
     ## and their modalias patterns doesn't match any of modaliases in
     ## /sys/devices.
     var unmatchedModules = initHashSet[string]()
-    for m in modules:
+    for i, m in modules:
       var isHardwareModule = false
       for p in m.modAliasPatterns:
         if p.startsWith("devname:"):
@@ -107,7 +112,7 @@ proc main =
           break
         if {':', '*'} in p:
           isHardwareModule = true
-      if (isHardwareModule and m.name notin moduleSet) or
+      if (isHardwareModule and i notin matchedModules) or
         m.name in excludedModules:
         incl unmatchedModules, m.name
 
