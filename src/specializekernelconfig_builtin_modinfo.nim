@@ -13,6 +13,9 @@ proc readExcludedModules(path: string): HashSet[string] =
         result.incl l2
     close f
 
+proc readConfigsAsBuiltin(path: string): HashSet[string] =
+  readExcludedModules(path)
+
 proc main =
   let modules = readModinfo()
   var excludedModules = readExcludedModules("excluded_modules.txt")
@@ -85,14 +88,16 @@ proc main =
     close f
 
   block:
+    let configsAsBuiltin = readConfigsAsBuiltin("configs_as_builtin.txt")
     var fmod = syncio.open("config_list.txt", fmWrite)
     var fbuilt = syncio.open("config_builtin_list.txt", fmWrite)
     for i in matchedModules:
       let n = modules[i].name
       if n notin excludedModules:
-        var f = if modules[i].isBuiltInOnly: fbuilt else: fmod
-        write f, "# " & n & "\n"
         for c in mod2config.getOrDefault(n):
+          let isBuiltin = modules[i].isBuiltInOnly or c in configsAsBuiltin
+          var f = if isBuiltin: fbuilt else: fmod
+          write f, "# " & n & "\n"
           write f, c
           write f, '\n'
     close fbuilt
