@@ -83,7 +83,7 @@ proc main(options: Options) =
         echo &"  currently used module: {module.extractFilename} ({module})"
 
   block:
-    var f = syncio.open("module_list.txt", fmWrite)
+    var f = syncio.open("matched.kernelmodules", fmWrite)
     for i in matchedModules:
       let n = modules[i].name
       if n notin excludedModules:
@@ -93,8 +93,8 @@ proc main(options: Options) =
 
   block:
     let configsAsBuiltin = readConfigsAsBuiltin(options.configsAsBuiltinPath)
-    var fmod = syncio.open("config_list.txt", fmWrite)
-    var fbuilt = syncio.open("config_builtin_list.txt", fmWrite)
+    var fmod = syncio.open("matched_as_module.kernelconfigs", fmWrite)
+    var fbuilt = syncio.open("matched_as_builtin.kernelconfigs", fmWrite)
     for i in matchedModules:
       let n = modules[i].name
       if n notin excludedModules:
@@ -126,7 +126,7 @@ proc main(options: Options) =
         incl unmatchedModules, m.name
 
     let config2mod = loadConfig2Mod()
-    var f = syncio.open("unmatched_config_list.txt", fmWrite)
+    var f = syncio.open("unmatched.kernelconfigs", fmWrite)
     for c, ms in config2mod:
       var isAllUnmatched = true
       for m in ms:
