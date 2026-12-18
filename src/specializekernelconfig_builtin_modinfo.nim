@@ -1,12 +1,16 @@
-import std/[intsets, os, sets, strformat, strutils, syncio, tables]
+import std/[intsets, os, parseopt, sets, strformat, strutils, syncio, tables]
 import builtin_modinfo, mod2config, deviceDir, device_name
+
+type
+  Options = object
+    excludedModulesPath, configsAsBuiltinPath: string
 
 proc cfnmatch(pattern, string: cstring; flags: cint): cint {.importc: "fnmatch", header: "<fnmatch.h>".}
 
 proc readExcludedModules(path: string): HashSet[string] =
   result = initHashSet[string]()
-  var f: File = nil
-  if syncio.open(f, path):
+  if path != "":
+    var f = syncio.open(path)
     for l in f.lines:
       let l2 = l.strip
       if l2.len != 0 and l2[0] != '#':
@@ -16,9 +20,9 @@ proc readExcludedModules(path: string): HashSet[string] =
 proc readConfigsAsBuiltin(path: string): HashSet[string] =
   readExcludedModules(path)
 
-proc main =
+proc main(options: Options) =
   let modules = readModinfo()
-  var excludedModules = readExcludedModules("excluded_modules.txt")
+  var excludedModules = readExcludedModules(options.excludedModulesPath)
   let mod2config = loadMod2Config()
 
   var matchedModules = initIntSet()
@@ -88,7 +92,7 @@ proc main =
     close f
 
   block:
-    let configsAsBuiltin = readConfigsAsBuiltin("configs_as_builtin.txt")
+    let configsAsBuiltin = readConfigsAsBuiltin(options.configsAsBuiltinPath)
     var fmod = syncio.open("config_list.txt", fmWrite)
     var fbuilt = syncio.open("config_builtin_list.txt", fmWrite)
     for i in matchedModules:
@@ -134,4 +138,22 @@ proc main =
         write f, '\n'
     close f
 
-main()
+var options = Options()
+for kind, key, val in getopt():
+  case kind
+  of cmdLongOption:
+    case key
+    of "config-excluded-modules":
+      options.excludedModulesPath = val
+    of "config-as-builtin":
+      options.configsAsBuiltinPath = val
+    else:
+      quit "invalid command line option: " & key
+  of cmdArgument:
+    quit "invalid command line argument: " & key
+  of cmdShortOption:
+    quit "invalid command line option: " & key
+  of cmdEnd:
+    discard
+
+main(options)
