@@ -44,6 +44,7 @@ for mp in modulePaths:
         break
     for slice in f.memSlices('\0', '\0'):
       # write each field in the same way as "modules.builtin.modinfo" so that I can reuse the proc to read it.
+      # We cannot simply use '\n' instead of '\0' to separate each fields because there are texts containing '\n'.
       output.write name
       output.write '.'
       doAssert output.writeBuffer(slice.data, slice.size) == slice.size
